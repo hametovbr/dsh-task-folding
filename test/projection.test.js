@@ -87,6 +87,7 @@ test('task_end queues the task; the next assistant message makes it due', () => 
   const folded = task(sim, 'T1')
   assert.equal(folded.status, 'folded')
   assert.equal(folded.foldIndex, 0)
+  assert.equal(folded.closedAt, 1, 'the fold is the close')
   assert.deepEqual(sim.state.folds[0], {
     summarySeq: node - 1,
     nodeSeq: node,
@@ -219,6 +220,7 @@ test('an auto compaction that swallows an open task’s begin cut makes its clos
   assert.equal(task(sim, 'T1').status, 'open')
   sim.end()
   assert.equal(task(sim, 'T1').status, 'absorbed')
+  assert.equal(task(sim, 'T1').closedAt, 1)
 })
 
 test('a task whose meta says queued but whose begin was absorbed closes absorbed', () => {
@@ -245,6 +247,7 @@ test('a task whose meta says queued but whose begin was absorbed closes absorbed
     },
   })
   assert.equal(task(sim, 'T1').status, 'absorbed')
+  assert.equal(task(sim, 'T1').closedAt, 1)
 })
 
 test('an auto compaction that covers part of a waiting task absorbs it', () => {
@@ -255,6 +258,7 @@ test('an auto compaction that covers part of a waiting task absorbs it', () => {
   sim.end()
   sim.compactHead(6)
   assert.equal(task(sim, 'T1').status, 'absorbed')
+  assert.equal(task(sim, 'T1').closedAt, 1)
   assert.equal(sim.state.folds[0]?.taskId, null)
 })
 
@@ -340,12 +344,16 @@ test('delegate tasks fail after repeated compaction failures; queued tasks do no
   sim.begin()
   sim.work()
   sim.end()
+  assert.equal(task(sim, 'T1').closedAt, 0, 'closing is not done until the durable cap')
   for (let i = 0; i < MAX_DELEGATE_FAILURES - 1; i++) sim.failCompaction()
   assert.equal(task(sim, 'T1').status, 'delegate')
   assert.equal(task(sim, 'T1').failures, MAX_DELEGATE_FAILURES - 1)
   sim.failCompaction()
   assert.equal(task(sim, 'T1').status, 'failed')
+  assert.equal(task(sim, 'T1').closedAt, 1, 'the durable failure cap is the task’s close')
   assert.equal(task(sim, 'T2').status, 'queued')
+  assert.equal(task(sim, 'T2').closedAt, 0, 'a queued task is not closed until it folds')
+  assert.deepEqual(view(sim.state).counts, { active: 1, done: 1, hidden: 0 })
   const before = sim.state
   sim.failCompaction()
   assert.equal(sim.state, before, 'nothing left to count')
@@ -648,12 +656,45 @@ test('a parent that closed with merged children outranks them at the limit', () 
   assert.equal(task(sim, 'T2').status, 'below-floor')
   assert.equal(task(sim, 'T3').status, 'merged')
   sim.work()
+  // Close order is the durable ordinal, so the tie inside one batch is decided there too.
+  assert.equal(task(sim, 'T1').closedAt, 1)
+  assert.equal(task(sim, 'T3').closedAt, 2, 'the merged child is numbered before the parent it closed with')
+  assert.equal(task(sim, 'T2').closedAt, 3)
   const bounded = view(sim.state, 1)
   assert.deepEqual(
     bounded.tasks.map((row) => row.id),
     ['T2'],
   )
   assert.deepEqual(bounded.counts, { active: 0, done: 3, hidden: 2 })
+})
+
+test('a queued task takes its close ordinal when it folds, not when task_end returns', () => {
+  const sim = new Sim()
+  sim.begin('long one')
+  sim.work()
+  sim.end()
+  assert.equal(task(sim, 'T1').status, 'queued')
+  assert.equal(task(sim, 'T1').closedAt, 0, 'a queued task is closed only by its fold')
+  sim.begin('quick')
+  sim.work()
+  sim.end({ verdict: 'below-floor' })
+  assert.equal(task(sim, 'T2').closedAt, 1)
+  // The fold channel still holds a closed task: the panel counts it active until the fold lands.
+  const waiting = view(sim.state)
+  assert.deepEqual(waiting.counts, { active: 1, done: 1, hidden: 0 })
+  const byId = new Map(waiting.tasks.map((row) => [row.id, row]))
+  assert.equal(byId.get('T1')?.active, true)
+  assert.equal(byId.get('T1')?.verdict, 'queued')
+  // Folding is the close: the long task moves ahead of the quick one and becomes done.
+  sim.fold('T1')
+  assert.equal(task(sim, 'T1').status, 'folded')
+  assert.equal(task(sim, 'T1').closedAt, 2)
+  const after = view(sim.state, 1)
+  assert.deepEqual(
+    after.tasks.map((row) => row.id),
+    ['T1'],
+  )
+  assert.deepEqual(after.counts, { active: 0, done: 2, hidden: 1 })
 })
 
 test('the panel view stays under the size guard with 200 tasks', () => {
@@ -693,6 +734,10 @@ test('parseState accepts states the reducer produced and rejects anything else',
   assert.throws(bad({ tasks: {} }), /task T1/)
   assert.throws(bad({ tasks: { T1: { id: 'T2', status: 'open' } } }), /task T1/)
   assert.throws(bad({ tasks: { T1: { ...round.tasks.T1, spanNodes: -1 } } }), /spanNodes/)
+  assert.throws(bad({ closedCount: -1 }), /closedCount/)
+  assert.throws(bad({ closedCount: 1.5 }), /closedCount/)
+  assert.throws(bad({ tasks: { T1: { ...round.tasks.T1, closedAt: -1 } } }), /closedAt/)
+  assert.throws(bad({ tasks: { T1: { ...round.tasks.T1, closedAt: 0.5 } } }), /closedAt/)
   assert.throws(bad({ batch: 3 }), /batch/)
   assert.throws(bad({ assistantCount: 'x' }), /assistantCount/)
   assert.throws(bad({ folds: {} }), /folds/)

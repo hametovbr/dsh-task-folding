@@ -10,9 +10,13 @@
  * @property {number} maxSummaryRatio
  * @property {number} staleTaskSteps
  * @property {boolean} showTaskBar
+ * @property {number} panelTaskLimit
  * @property {string} summarizationProvider
  * @property {string} summarizationModel
  */
+
+/** Default number of closed tasks the sidebar panel lists (docs/11 §3.2). */
+export const PANEL_TASK_LIMIT_DEFAULT = 30
 
 /** @typedef {{ kind: 'number', def: number, min: number, max: number, integer: boolean } | { kind: 'boolean', def: boolean } | { kind: 'string', def: string }} Field */
 
@@ -25,6 +29,7 @@ export const FIELDS = Object.freeze({
   maxSummaryRatio: { kind: 'number', def: 0.5, min: 0.05, max: 0.9, integer: false },
   staleTaskSteps: { kind: 'number', def: 25, min: 5, max: 1000, integer: true },
   showTaskBar: { kind: 'boolean', def: false },
+  panelTaskLimit: { kind: 'number', def: PANEL_TASK_LIMIT_DEFAULT, min: 0, max: 500, integer: true },
   summarizationProvider: { kind: 'string', def: '' },
   summarizationModel: { kind: 'string', def: '' },
 })
@@ -38,6 +43,7 @@ const DESCRIPTIONS = Object.freeze({
   maxSummaryRatio: 'A task summary larger than this share of the task is treated as unusable.',
   staleTaskSteps: 'Remind the model about a task that stays open for this many steps.',
   showTaskBar: 'Show open and folding tasks above the composer.',
+  panelTaskLimit: 'How many closed tasks the sidebar panel lists; open tasks are always listed.',
   summarizationProvider: 'Provider for automatic summaries; empty uses the session route.',
   summarizationModel: 'Model for automatic summaries; set together with the provider.',
 })

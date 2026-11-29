@@ -3,6 +3,7 @@
 
 import { ABSORBED, isAbsorbed, translateFirst, translateTask } from './cuts.js'
 import { HINT_SOURCE_KIND, classify, replaceOp } from './journal.js'
+import { PANEL_TASK_LIMIT_DEFAULT } from './settings.js'
 import { nextEpoch } from './surface.js'
 
 /** @typedef {import('./types.js').SessionEvent} SessionEvent */
@@ -14,11 +15,14 @@ import { nextEpoch } from './surface.js'
 /** @typedef {import('./types.js').Batch} Batch */
 /** @typedef {import('./types.js').ReplaceOp} ReplaceOp */
 /** @typedef {import('./types.js').View} View */
+/** @typedef {import('./types.js').PanelTask} PanelTask */
+/** @typedef {import('./types.js').FoldRow} FoldRow */
 
 export const PROJECTION_KEY = 'taskFolding'
 // 2 added the turn boundary (turnSeq/turnStartSeq) and turnFolded, which the implicit turn fold
-// (docs/03 §5.6) needs; the host discards an older checkpoint and replays the log.
-export const STATE_VERSION = 2
+// (docs/03 §5.6) needs; 3 adds spanNodes, the step count the sidebar panel shows (docs/11 §3.1).
+// The host discards an older checkpoint and replays the log.
+export const STATE_VERSION = 3
 export const META_TAG = 1
 export const TASK_TOOLS = Object.freeze(['task_begin', 'task_end'])
 export { HINT_SOURCE_KIND }
@@ -338,6 +342,7 @@ function onBegin(state, meta) {
     outcome: null,
     estTokens: -1,
     summaryChars: 0,
+    spanNodes: 0,
     openedAt: state.assistantCount,
     reported: false,
     failures: 0,
@@ -435,8 +440,13 @@ function noteSurfaceAppend(state, seq) {
   let tasks = state.tasks
   for (const id of state.open) {
     const task = tasks[id]
-    if (task && task.status === 'open' && task.spanStart === null) {
-      tasks = { ...tasks, [id]: { ...task, spanStart: seq } }
+    // `spanNodes` counts the nodes of the span the panel lists; the first one is the append that
+    // sets `spanStart` (docs/11 §3.1).
+    if (task && task.status === 'open') {
+      tasks =
+        task.spanStart === null
+          ? { ...tasks, [id]: { ...task, spanStart: seq, spanNodes: 1 } }
+          : { ...tasks, [id]: { ...task, spanNodes: task.spanNodes + 1 } }
     }
   }
   const turnStartSeq = state.turnStartSeq === null ? seq : state.turnStartSeq
@@ -561,7 +571,8 @@ function isRecord(value) {
  * @returns {State}
  */
 export function parseState(value) {
-  const fail = (/** @type {string} */ what) => {
+  /** @param {string} what @returns {never} */
+  const fail = (what) => {
     throw new TypeError(`taskFolding state: invalid ${what}`)
   }
   if (!isRecord(value)) return fail('root')
@@ -572,6 +583,8 @@ export function parseState(value) {
   for (const id of /** @type {string[]} */ (value.order)) {
     const task = value.tasks[id]
     if (!isRecord(task) || task.id !== id || typeof task.status !== 'string') fail(`task ${id}`)
+    if (!Number.isInteger(task.spanNodes) || /** @type {number} */ (task.spanNodes) < 0)
+      fail(`task ${id} spanNodes`)
   }
   if (value.batch !== null && !isRecord(value.batch)) fail('batch')
   if (!Number.isInteger(value.assistantCount)) fail('assistantCount')
@@ -623,13 +636,21 @@ export const stateSchema = Object.freeze({ parse: parseState })
  * @returns {View}
  */
 export function parseView(value) {
-  const fail = (/** @type {string} */ what) => {
+  /** @param {string} what @returns {never} */
+  const fail = (what) => {
     throw new TypeError(`taskFolding view: invalid ${what}`)
   }
   if (!isRecord(value)) return fail('root')
   if (!isViewArray(value.open, isViewOpen)) fail('open')
   if (!isViewArray(value.folding, isViewFolding)) fail('folding')
   if (!isViewArray(value.recent, isViewRecent)) fail('recent')
+  if (!isViewArray(value.tasks, isViewTask)) fail('tasks')
+  if (!isRecord(value.counts)) return fail('counts')
+  for (const key of /** @type {const} */ (['active', 'done', 'hidden'])) {
+    const count = value.counts[key]
+    if (!Number.isInteger(count) || /** @type {number} */ (count) < 0) fail(`counts.${key}`)
+  }
+  if (typeof value.truncated !== 'boolean') fail('truncated')
   return /** @type {View} */ (/** @type {unknown} */ (value))
 }
 
@@ -657,22 +678,112 @@ function isViewRecent(entry) {
   return isViewFolding(entry) && typeof entry.status === 'string'
 }
 
+/** @param {unknown} value @returns {boolean} */
+function isNullableNumber(value) {
+  return value === null || typeof value === 'number'
+}
+
+/**
+ * One panel row: every field docs/11 §3.2 defines, checked so a broken view fails loudly.
+ *
+ * @param {Record<string, unknown>} entry
+ * @returns {boolean}
+ */
+function isViewTask(entry) {
+  if (typeof entry.id !== 'string' || typeof entry.title !== 'string') return false
+  if (entry.parent !== null && typeof entry.parent !== 'string') return false
+  if (typeof entry.depth !== 'number' || typeof entry.status !== 'string') return false
+  if (typeof entry.active !== 'boolean' || typeof entry.reported !== 'boolean') return false
+  if (entry.outcome !== null && typeof entry.outcome !== 'string') return false
+  if (entry.verdict !== null && typeof entry.verdict !== 'string') return false
+  if (entry.endMsgSeq !== null && typeof entry.endMsgSeq !== 'number') return false
+  if (entry.endCallId !== null && typeof entry.endCallId !== 'string') return false
+  const span = entry.span
+  if (
+    !isRecord(span) ||
+    !isNullableNumber(span.beginCut) ||
+    !isNullableNumber(span.spanStart) ||
+    !isNullableNumber(span.endCut)
+  )
+    return false
+  for (const key of ['estTokens', 'spanNodes', 'openedAt']) {
+    if (typeof entry[key] !== 'number') return false
+  }
+  const fold = entry.fold
+  if (fold !== null) {
+    if (!isRecord(fold)) return false
+    if (!Number.isInteger(fold.index) || /** @type {number} */ (fold.index) < 0) return false
+    if (fold.nodeSeq !== null && typeof fold.nodeSeq !== 'number') return false
+    if (typeof fold.shadowedCount !== 'number' || typeof fold.shadowedTokens !== 'number') return false
+  }
+  return true
+}
+
 export const viewSchema = Object.freeze({ parse: parseView })
 
-/** @type {WeakMap<Record<string, Task>, { open: string[], view: View }>} */
+/** @type {WeakMap<Record<string, Task>, { open: string[], limit: number, view: View }>} */
 const viewCache = new WeakMap()
 
 /**
- * The Client-facing view. Returns the same object while the tasks and the stack are unchanged.
+ * One panel row. Pointers only: the summary text and the step content are read from the session log
+ * by the Client (docs/11 §3.2, ADR 0010).
+ *
+ * @param {Task} task
+ * @param {FoldRow[]} folds
+ * @returns {PanelTask}
+ */
+function panelTask(task, folds) {
+  const index = task.foldIndex
+  const row = index === null ? undefined : folds[index]
+  return {
+    id: task.id,
+    title: task.title,
+    parent: task.parent,
+    depth: task.depth,
+    status: task.status,
+    active: !TERMINAL.has(task.status),
+    outcome: task.outcome,
+    verdict: task.verdict,
+    span: { beginCut: task.beginCut, spanStart: task.spanStart, endCut: task.endCut },
+    endMsgSeq: task.endMsgSeq,
+    endCallId: task.endCallId,
+    fold:
+      index !== null && row !== undefined
+        ? {
+            index,
+            nodeSeq: row.nodeSeq,
+            shadowedCount: row.shadowedCount,
+            shadowedTokens: row.shadowedTokens,
+          }
+        : null,
+    estTokens: task.estTokens,
+    spanNodes: task.spanNodes,
+    openedAt: task.openedAt,
+    reported: task.reported,
+  }
+}
+
+/**
+ * The Client-facing view. Returns the same object while the tasks, the stack, the fold rows and the
+ * panel limit are unchanged.
  *
  * @param {State} state
+ * @param {number} [limit] closed tasks the panel lists; the Config `panelTaskLimit` (docs/11 §3.2)
  * @returns {View}
  */
-export function view(state) {
+export function view(state, limit = PANEL_TASK_LIMIT_DEFAULT) {
+  const cap = Number.isInteger(limit) && limit >= 0 ? limit : PANEL_TASK_LIMIT_DEFAULT
   const cached = viewCache.get(state.tasks)
-  if (cached && cached.open === state.open) return cached.view
+  if (cached && cached.open === state.open && cached.limit === cap) return cached.view
   /** @type {View} */
-  const next = { open: [], folding: [], recent: [] }
+  const next = {
+    open: [],
+    folding: [],
+    recent: [],
+    tasks: [],
+    counts: { active: 0, done: 0, hidden: 0 },
+    truncated: false,
+  }
   for (const id of state.open) {
     const task = state.tasks[id]
     if (task) next.open.push({ id, title: task.title, depth: task.depth })
@@ -684,6 +795,29 @@ export function view(state) {
     else if (TERMINAL.has(task.status)) next.recent.push({ id, title: task.title, status: task.status })
   }
   next.recent = next.recent.slice(-RECENT_LIMIT)
-  viewCache.set(state.tasks, { open: state.open, view: next })
+  // The panel lists every non-terminal task and the latest `cap` terminal ones, both in creation
+  // order (a parent is created before its children, so the tree stays parent-first).
+  const closed = []
+  for (const id of state.order) {
+    const task = state.tasks[id]
+    if (task && TERMINAL.has(task.status)) closed.push(id)
+  }
+  const hidden = Math.max(0, closed.length - cap)
+  /** @type {Set<string>} */
+  const listed = new Set(closed.slice(hidden))
+  for (const id of state.order) {
+    const task = state.tasks[id]
+    if (!task) continue
+    if (TERMINAL.has(task.status)) {
+      next.counts.done += 1
+      if (listed.has(id)) next.tasks.push(panelTask(task, state.folds))
+    } else {
+      next.counts.active += 1
+      next.tasks.push(panelTask(task, state.folds))
+    }
+  }
+  next.counts.hidden = hidden
+  next.truncated = hidden > 0
+  viewCache.set(state.tasks, { open: state.open, limit: cap, view: next })
   return next
 }

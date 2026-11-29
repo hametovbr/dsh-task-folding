@@ -53,6 +53,7 @@
  * @property {Outcome | null} outcome
  * @property {number} estTokens
  * @property {number} summaryChars
+ * @property {number} spanNodes  surface nodes appended while the task's span was live (docs/11 §3.1)
  * @property {number} openedAt   assistantCount when the begin batch closed
  * @property {boolean} reported  an assistant/message arrived after the end batch closed
  * @property {number} failures   compaction failures observed while waiting as 'delegate'
@@ -110,10 +111,36 @@
  */
 
 /**
+ * One task as the sidebar panel needs it (docs/11 §3.2). Pointers only: the summary text and the
+ * step content are read by the Client from the session event window (ADR 0010).
+ *
+ * @typedef {object} PanelTask
+ * @property {string} id
+ * @property {string} title
+ * @property {string | null} parent
+ * @property {number} depth
+ * @property {TaskStatus} status
+ * @property {boolean} active  not terminal; the panel's binary status
+ * @property {Outcome | null} outcome
+ * @property {EndVerdict | null} verdict
+ * @property {{ beginCut: number | null, spanStart: number | null, endCut: number | null }} span
+ * @property {number | null} endMsgSeq
+ * @property {string | null} endCallId
+ * @property {{ index: number, nodeSeq: number | null, shadowedCount: number, shadowedTokens: number } | null} fold
+ * @property {number} estTokens
+ * @property {number} spanNodes
+ * @property {number} openedAt
+ * @property {boolean} reported
+ */
+
+/**
  * @typedef {{ id: string, title: string, depth: number }} ViewOpen
  * @typedef {{ id: string, title: string }} ViewFolding
  * @typedef {{ id: string, title: string, status: TaskStatus }} ViewRecent
- * @typedef {{ open: ViewOpen[], folding: ViewFolding[], recent: ViewRecent[] }} View
+ * @typedef {{
+ *   open: ViewOpen[], folding: ViewFolding[], recent: ViewRecent[],
+ *   tasks: PanelTask[], counts: { active: number, done: number, hidden: number }, truncated: boolean,
+ * }} View
  */
 
 export {}

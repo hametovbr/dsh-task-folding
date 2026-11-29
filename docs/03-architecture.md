@@ -187,6 +187,7 @@ type Task = {
   endMsgSeq: number | null; endCallId: string | null   // where the summary argument lives
   verdict: EndVerdict | null       // from task_end meta; applied when the end batch closes
   outcome: Outcome | null; estTokens: number; summaryChars: number
+  spanNodes: number                // surface nodes appended while the span was live (panel step count)
   openedAt: number                 // assistantCount when the begin batch closed
   reported: boolean                // an assistant/message arrived after the end batch closed
   failures: number                 // compaction failures seen while waiting as 'delegate'
@@ -243,10 +244,25 @@ type View = {
   open: { id: string; title: string; depth: number }[]   // stack order
   folding: { id: string; title: string }[]               // queued/delegate, due or not
   recent: { id: string; title: string; status: 'folded' | 'below-floor' | 'merged' | 'absorbed' | 'failed' }[] // last 5
+  tasks: PanelTask[]                                     // panel: all non-terminal + the latest panelTaskLimit terminal
+  counts: { active: number; done: number; hidden: number }
+  truncated: boolean                                     // terminal tasks left out by the limit
+}
+
+type PanelTask = {
+  id: string; title: string; parent: string | null; depth: number
+  status: TaskStatus; active: boolean                    // not terminal; the panel's binary status
+  outcome: Outcome | null; verdict: EndVerdict | null
+  span: { beginCut: number | null; spanStart: number | null; endCut: number | null }  // -1 = absorbed
+  endMsgSeq: number | null; endCallId: string | null     // where the summary lives, never the text
+  fold: { index: number; nodeSeq: number | null; shadowedCount: number; shadowedTokens: number } | null
+  estTokens: number; spanNodes: number; openedAt: number; reported: boolean
 }
 ```
 
-`view` MUST return the same object reference when these lists did not change (memoize on the relevant state sub-references).
+`view` MUST return the same object reference when these lists did not change (memoize on the relevant
+state sub-references); the panel limit is part of that key. `tasks` is bounded by `panelTaskLimit`, and
+a guard test keeps the serialized view under 64 KiB at 200 tasks ([11 §3.2](11-task-panel.md)).
 
 ## 5. Fold planning and execution
 
@@ -466,6 +482,7 @@ Age is `assistantCount - task.openedAt`, both maintained by the projection in O(
 | `maxSummaryRatio` | 0.5 | 0.05–0.9 | Above this share of the span, a self-summary is unusable |
 | `staleTaskSteps` | 25 | 5–1,000 | Stale-task hint threshold |
 | `showTaskBar` | false | bool | Show the dock |
+| `panelTaskLimit` | 30 | 0–500 | Closed tasks the sidebar panel lists (§9); open tasks are always listed |
 | `summarizationProvider` / `summarizationModel` | "" | strings, set together | Delegate route override |
 
 All fields `.volatile()`; readers clamp invalid values to defaults instead of throwing.

@@ -15,6 +15,7 @@ test('defaults match the documented table', () => {
     maxSummaryRatio: 0.5,
     staleTaskSteps: 25,
     showTaskBar: false,
+    panelTaskLimit: 30,
     summarizationProvider: '',
     summarizationModel: '',
   })
@@ -29,6 +30,7 @@ test('readSettings unwraps volatile readers and clamps out-of-range values', () 
     maxSummaryRatio: 0.2,
     staleTaskSteps: 40,
     showTaskBar: true,
+    panelTaskLimit: 30,
     summarizationProvider: ' deepseek ',
     summarizationModel: 'deepseek-chat',
   })
@@ -40,6 +42,7 @@ test('readSettings unwraps volatile readers and clamps out-of-range values', () 
     maxSummaryRatio: 0.2,
     staleTaskSteps: 40,
     showTaskBar: true,
+    panelTaskLimit: 30,
     summarizationProvider: 'deepseek',
     summarizationModel: 'deepseek-chat',
   })

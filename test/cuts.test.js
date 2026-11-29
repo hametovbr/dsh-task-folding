@@ -43,6 +43,7 @@ function task(/** @type {Partial<import('../host/domain/types.js').Task>} */ fie
     spanStart: 6,
     endCut: null,
     endMsgSeq: null,
+    spanNodes: 0,
     endCallId: null,
     verdict: null,
     outcome: null,

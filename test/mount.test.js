@@ -525,7 +525,14 @@ test('the wire view is empty before the first task and lists the task once it is
 
   // docs/03 §4.4: the wire view is the three empty lists, never null and never undefined.
   const empty = projection.wire.view(projection.init({}, 0))
-  assert.deepEqual(empty, { open: [], folding: [], recent: [] })
+  assert.deepEqual(empty, {
+    open: [],
+    folding: [],
+    recent: [],
+    tasks: [],
+    counts: { active: 0, done: 0, hidden: 0 },
+    truncated: false,
+  })
   assert.doesNotThrow(() => projection.wire.viewSchema.parse(empty))
 
   const sim = new Sim()

@@ -72,7 +72,12 @@ export function apply(ctx, config) {
     init: initState,
     apply: reduce,
     stateVersion: STATE_VERSION,
-    wire: { viewSchema, view },
+    // The panel's list length is a live Config field, so the wire view is bound at publication
+    // time rather than at registration (docs/11 §3.2).
+    wire: {
+      viewSchema,
+      view: (/** @type {any} */ state) => view(state, readSettings(config).panelTaskLimit),
+    },
   })
   if (handle === null) return
   projection.handle = handle

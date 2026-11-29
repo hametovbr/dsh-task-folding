@@ -41,7 +41,7 @@ function assertFoldableAndBalanced(sim, id) {
 
 test('constants and init', () => {
   assert.equal(PROJECTION_KEY, 'taskFolding')
-  assert.equal(STATE_VERSION, 2)
+  assert.equal(STATE_VERSION, 3)
   assert.deepEqual(init({}, 0), initialState())
 })
 
@@ -590,6 +590,60 @@ test('view lists open, folding and recent tasks and is memoized', () => {
   assert.deepEqual(view(broken).open, [{ id: 'T9', title: 'outer', depth: 0 }])
 })
 
+test('spanNodes counts every surface node of the span', () => {
+  const sim = new Sim()
+  sim.begin('counted')
+  assert.equal(task(sim, 'T1').spanNodes, 0)
+  sim.work(1) // one assistant message plus its tool result
+  assert.equal(task(sim, 'T1').spanNodes, 2)
+  sim.user()
+  assert.equal(task(sim, 'T1').spanNodes, 3)
+  const row = view(sim.state).tasks[0]
+  assert.equal(row?.spanNodes, 3)
+  assert.equal(row?.active, true)
+  assert.equal(row?.span.spanStart, task(sim, 'T1').spanStart)
+})
+
+test('the panel lists every open task and only the latest closed ones', () => {
+  const sim = new Sim()
+  for (let index = 0; index < 5; index += 1) {
+    sim.begin(`done ${index}`)
+    sim.work()
+    sim.end({ verdict: 'below-floor' })
+  }
+  sim.begin('still open')
+  const bounded = view(sim.state, 2)
+  assert.deepEqual(
+    bounded.tasks.map((row) => row.id),
+    ['T4', 'T5', 'T6'],
+  )
+  assert.deepEqual(bounded.counts, { active: 1, done: 5, hidden: 3 })
+  assert.equal(bounded.truncated, true)
+  // The limit is part of the memoization key: the same limit returns the same object.
+  assert.equal(view(sim.state, 2), bounded)
+  const all = view(sim.state, 50)
+  assert.equal(all.tasks.length, 6)
+  assert.equal(all.truncated, false)
+  assert.deepEqual(all.counts, { active: 1, done: 5, hidden: 0 })
+  // A different limit is a different view, not the cached one.
+  assert.notEqual(view(sim.state, 3), bounded)
+})
+
+test('the panel view stays under the size guard with 200 tasks', () => {
+  const sim = new Sim()
+  for (let index = 0; index < 200; index += 1) {
+    sim.begin(`task ${index}`)
+    sim.work()
+    sim.end({ verdict: 'below-floor' })
+  }
+  const bounded = view(sim.state, 30)
+  assert.equal(bounded.tasks.length, 30)
+  assert.deepEqual(bounded.counts, { active: 0, done: 200, hidden: 170 })
+  assert.equal(bounded.truncated, true)
+  assert.ok(JSON.stringify(bounded).length <= 64 * 1024, 'the published view stays under 64 KiB')
+  assert.doesNotThrow(() => parseView(bounded))
+})
+
 test('parseState accepts states the reducer produced and rejects anything else', () => {
   const sim = new Sim()
   sim.begin()
@@ -611,6 +665,7 @@ test('parseState accepts states the reducer produced and rejects anything else',
   assert.throws(bad({ tasks: [] }), /tasks/)
   assert.throws(bad({ tasks: {} }), /task T1/)
   assert.throws(bad({ tasks: { T1: { id: 'T2', status: 'open' } } }), /task T1/)
+  assert.throws(bad({ tasks: { T1: { ...round.tasks.T1, spanNodes: -1 } } }), /spanNodes/)
   assert.throws(bad({ batch: 3 }), /batch/)
   assert.throws(bad({ assistantCount: 'x' }), /assistantCount/)
   assert.throws(bad({ folds: {} }), /folds/)
@@ -638,16 +693,41 @@ test('parseView accepts the wire view and rejects malformed shapes', () => {
   const live = view(sim.state)
   assert.deepEqual(parseView(live), live)
   assert.equal(viewSchema.parse, parseView)
-  assert.deepEqual(parseView({ open: [], folding: [], recent: [] }), {
+  const empty = {
     open: [],
     folding: [],
     recent: [],
-  })
+    tasks: [],
+    counts: { active: 0, done: 0, hidden: 0 },
+    truncated: false,
+  }
+  assert.deepEqual(parseView(empty), empty)
 
+  const panelTask = {
+    id: 'T1',
+    title: 'a',
+    parent: null,
+    depth: 0,
+    status: 'folded',
+    active: false,
+    outcome: 'done',
+    verdict: 'queued',
+    span: { beginCut: 4, spanStart: 5, endCut: 12 },
+    endMsgSeq: 11,
+    endCallId: 'c1',
+    fold: { index: 0, nodeSeq: 13, shadowedCount: 6, shadowedTokens: 1200 },
+    estTokens: 5000,
+    spanNodes: 6,
+    openedAt: 1,
+    reported: true,
+  }
   const ok = {
     open: [{ id: 'T1', title: 'a', depth: 0 }],
     folding: [{ id: 'T2', title: 'b' }],
     recent: [{ id: 'T3', title: 'c', status: 'folded' }],
+    tasks: [panelTask],
+    counts: { active: 1, done: 1, hidden: 0 },
+    truncated: false,
   }
   assert.doesNotThrow(() => parseView(ok))
   assert.throws(() => parseView(null), /root/)
@@ -658,4 +738,12 @@ test('parseView accepts the wire view and rejects malformed shapes', () => {
   assert.throws(() => parseView({ open: [], folding: { id: 'T2' }, recent: [] }), /folding/)
   assert.throws(() => parseView({ open: [], folding: [], recent: [{ id: 'T3', title: 'c' }] }), /recent/)
   assert.throws(() => parseView({ open: [], folding: [] }), /recent/)
+  // The panel part is as strict as the dock part: a broken row fails instead of reaching the page.
+  assert.doesNotThrow(() => parseView({ ...empty, tasks: [{ ...panelTask, fold: null }] }))
+  assert.throws(() => parseView({ ...empty, tasks: {} }), /tasks/)
+  assert.throws(() => parseView({ ...empty, tasks: [{ ...panelTask, active: 'yes' }] }), /tasks/)
+  assert.throws(() => parseView({ ...empty, tasks: [{ ...panelTask, span: { beginCut: 1 } }] }), /tasks/)
+  assert.throws(() => parseView({ ...empty, tasks: [{ ...panelTask, fold: { index: -1 } }] }), /tasks/)
+  assert.throws(() => parseView({ ...empty, counts: { active: 0, done: 0 } }), /counts/)
+  assert.throws(() => parseView({ ...empty, truncated: 'no' }), /truncated/)
 })

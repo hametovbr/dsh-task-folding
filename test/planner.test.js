@@ -19,6 +19,7 @@ function task(/** @type {Partial<Task>} */ fields) {
     spanStart: 2,
     endCut: 4,
     endMsgSeq: 3,
+    spanNodes: 0,
     endCallId: 'c',
     verdict: 'queued',
     outcome: 'done',

@@ -19,6 +19,7 @@ Each question names the assumption, why it matters, and how it was (or will be) 
 | [Q13](#q13) | Collapsing an `outer` task after its children folded | Answered (M7): keep `below-floor` |
 | [Q14](#q14) | Re-checking a `below-floor` verdict after later folds | Answered (M7): final |
 | [Q15](#q15) | The model packs `task_begin` together with the first work calls | Answered — M7 prompt line, measured live (3/3; large-span run folded) |
+| [Q18](#q18) | Does the client event window keep what a fold replaced? | Answered (M9.0) — confirmed by source and a real-journal probe |
 
 <a id="q1"></a>
 ## Q1 — PTC (`run_code`) calls
@@ -254,3 +255,31 @@ and the table-driven test asserts its case list is exactly `[...TERMINAL]`, so a
 without a message fails the suite. Two behaviours follow from resolving first and are kept: an unknown
 id with nothing open now returns `ERR_UNKNOWN_TASK` instead of `no task is open.`, and an unnamed call
 with nothing open answers by status only when the session holds exactly one task.
+
+<a id="q18"></a>
+## Q18 — Does the client event window keep what a fold replaced?
+
+**Assumption (new UI, M9):** after a page reload the Client's session event window still contains the
+nodes a fold replaced, and the jump loader can walk back to any task's span. The panel resolves a
+task's summary and step list from those events ([ADR 0010](adr/0010-task-panel-detail-channel.md)).
+**Why it matters:** if shadowed events were dropped from pages, the panel could show an active task's
+steps but not a folded one's — precisely the case the panel exists for — and the detail channel would
+have to move to a host route.
+**Answer (M9.0, 2026-11-29, host 0.2.2-rc.5): confirmed, by source and by an executable probe.**
+
+- Host pages are cut from the journal and nothing filters them by surface: `paginate()` returns
+  `events.slice(cut, end)`; only the cut uses append-surface message counts and the turn window
+  (`@deepseek-ai/dsh-api-session-controller/lib/types/history.js`).
+- The Client stores a page verbatim: `installWindow()` passes `assistantStream.replace(entries)`
+  (which returns `[...entries]`) to `eventSource.replace` (`.../src/client/sessions/session.ts`).
+- `loadThrough(seq)` pages back with `JUMP_PAGE_OPTIONS` (max 500 messages, turn window 200/2) until
+  `baseSeq <= seq`, so it can reach any seq, not only a turn boundary.
+
+Probe over a real journal (1944 events, 62 compactions, the installed `paginate`, no re-implementation):
+the opening page covered seqs `481…1943` with 1463 events — every event in that range, no filtering;
+50 of 62 folds were fully inside it; the oldest fold target (seq 14) needed one jump page, which moved
+the base to 0 and covered 20 of 20 shadowed seqs. Each shadowed seq is still durable and is listed by
+its replacement's `sourceEventSeqs`.
+**Remaining risk:** a host release could change `paginate` or `installWindow`. [02 §10](02-host-api.md)
+pins the source locations, the M9 E2E re-proves the behaviour on the live app, and the ADR names the
+host-route fallback if it ever fails.

@@ -450,7 +450,10 @@ Age is `assistantCount - task.openedAt`, both maintained by the projection in O(
 
 - **Dock** (`conversation.input.dock` — renders on the home screen and in conversations, unlike `conversation.composer.dock`; M0 Q7), hidden by default (`showTaskBar`): the open stack outermost-first with the innermost highlighted, plus "N folding" and the last fold title. Reads only the wire view.
 - **Settings card** (`plugins.bundle.config`): the `Config` fields below.
-- Locales: `en` required; others optional.
+- **Panel** (`sidebar.right.pane.tab`, keyed `dsh-task-folding:panel`, session-scoped; [11](11-task-panel.md)): the session's task tree with a binary status and, per task, its summary and the exact steps of its span. The tree, statuses and pointers come from wire view v3 (`tasks`, `counts`, `truncated`); the summary and the step rows are resolved lazily from the session event window by the seqs the view names ([ADR 0010](adr/0010-task-panel-detail-channel.md)), with `session.loadThrough` for a task older than the loaded window. Read-only, no setting of its own.
+- Wire view v3 adds `tasks` (all open tasks plus the latest `panelTaskLimit` closed ones, default 30), `counts` and `truncated`; the projection state adds `spanNodes` and becomes `stateVersion: 3`.
+- The Client never derives task state: the presenter renders events addressed by seqs the view carries, and nothing else.
+- Locales: `en` required; `ru` for the panel.
 
 ## 10. Settings
 

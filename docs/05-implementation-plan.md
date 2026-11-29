@@ -178,6 +178,41 @@ Acceptance: billed tokens ≤ taskfold on the suite; task success not worse than
 
 File an issue/PR on `deepseek-ai/deepseek-harness` proposing either `compactRegion(start, end, agent, signal, { summary })` or a `compaction/summarize` waterfall, plus an option to replace the checkpoint preamble for mid-history folds. If accepted, delete `engine-adapter.js` and switch to `inject: ['compaction']`.
 
+### M9 — Session task panel — planned (design accepted 2026-11-29)
+
+Goal: a right-Sidebar page that lists the session's tasks and subtasks with their status and shows,
+per task, its summary and the exact steps of its span. No new session events, no new host service, no
+new HTTP surface. Design: [11](11-task-panel.md); channel: [ADR 0010](adr/0010-task-panel-detail-channel.md).
+
+Tasks:
+
+0. Spike — **done 2026-11-29**: the transport keeps what a fold replaced, and the jump loader reaches
+   an old fold. Sources, numbers and the real-journal probe: [07 Q18](07-open-questions.md#q18),
+   [ADR 0010](adr/0010-task-panel-detail-channel.md).
+1. Contract docs: docs/11, ADR 0010, docs/02 §10 client facts, docs/03 §9, this milestone.
+2. Host: `stateVersion 3` with `spanNodes` on the reducer's surface-append row; replay equivalence.
+3. Host: wire view v3 — `tasks`, `counts`, `truncated`, `panelTaskLimit`; the bound guard (≤ 64 KiB
+   for 200 tasks) and reference-stable memoization.
+4. Client: register the tab type (`ctx.sidebarRightTabs`) and its guide entry, then the body in
+   `sidebar.right.pane.tab`; declare `@deepseek-ai/dsh-client-ui-sidebar-right` in `dsh.client.inject`;
+   skip the panel when the registry is absent.
+5. Client: the panel component — tree, binary status plus exact verdict badge, empty/truncated states,
+   locale keys (`en`, `ru`), theme tokens only.
+6. Client: the presenter chunk (`summaryOf`, `indexSpan`) with unit tests over synthetic windows,
+   including nested folds, caps and the delegate/missing-summary states.
+7. Client: lazy paging with `session.loadThrough` (loading/error/retry) and the live subscription
+   while a task is expanded.
+8. E2E (`scripts/e2e-browser.js`): guide capsule → tab → an active and a folded task → the summary
+   equals the `task_end` argument and the step list equals `fold_recall`'s index → reload → a task
+   older than the opening window loads.
+9. Docs and release: docs/03 §9, docs/09 test row, README section, version `0.3.0`, `release:check`.
+
+Acceptance: every task and subtask of the session is listed with the correct binary status; a shown
+summary equals the one written by the model (or names the delegate fold); the step list equals
+`fold_recall({ task })` for the same task; a task older than the opening window loads on expand; no
+session event is appended; the view stays under the size guard; the dock and the prompt budget are
+unchanged; `npm test`, `typecheck`, `lint`, `coverage`, `e2e` pass.
+
 ## 4. Definition of done (every milestone)
 
 - `npm test`, `npm run typecheck`, `npm run lint` pass.

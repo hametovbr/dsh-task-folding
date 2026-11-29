@@ -1,6 +1,8 @@
 # 11 — Session task panel
 
-Status: design accepted 2026-11-29; implemented by milestone M9 ([05](05-implementation-plan.md#m9--session-task-panel--planned)).
+Status: design accepted 2026-11-29; host and client halves implemented by milestone M9
+([05](05-implementation-plan.md#m9--session-task-panel--implemented-2026-11-29-e2e-pending)); the live
+browser E2E is still open.
 The decision behind the data channel is [ADR 0010](adr/0010-task-panel-detail-channel.md); the host
 facts it uses are in [02 §10](02-host-api.md#10-client) and [07 Q18](07-open-questions.md#q18).
 

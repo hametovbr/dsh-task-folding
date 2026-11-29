@@ -44,6 +44,7 @@ export function initialState() {
     open: [],
     tasks: {},
     order: [],
+    closedCount: 0,
     batch: null,
     assistantCount: 0,
     folds: [],
@@ -245,14 +246,21 @@ function onCompactionSummary(state, event) {
  */
 function onCompactionFailure(state) {
   let tasks = state.tasks
+  let closedCount = state.closedCount
   for (const id of state.order) {
     const task = tasks[id]
     if (!task || task.status !== 'delegate') continue
     const failures = task.failures + 1
-    const status = failures >= MAX_DELEGATE_FAILURES ? 'failed' : task.status
-    tasks = { ...tasks, [id]: { ...task, failures, status } }
+    const failed = failures >= MAX_DELEGATE_FAILURES
+    /** @type {Task} */
+    const next = { ...task, failures, status: failed ? 'failed' : task.status }
+    if (failed) {
+      closedCount += 1
+      next.closedAt = closedCount
+    }
+    tasks = { ...tasks, [id]: next }
   }
-  return tasks === state.tasks ? state : { ...state, tasks }
+  return tasks === state.tasks ? state : { ...state, tasks, closedCount }
 }
 
 /**
@@ -272,6 +280,7 @@ function applyReplace(state, event, op) {
   }
 
   let tasks = state.tasks
+  let closedCount = state.closedCount
   // A replacement that touches a live task moved its work: the turn must not fold around it. This
   // is the durable half of "a turn that ends after another fold does not fold the same nodes"
   // (docs/03 §5.6): a task that is folded or absorbed in this turn blocks the implicit fold.
@@ -289,6 +298,10 @@ function applyReplace(state, event, op) {
       next = translateTask(task, shadowed, op, event.seq)
       if (next !== task && WAITING.has(next.status) && isAbsorbed(next))
         next = { ...next, status: 'absorbed' }
+    }
+    if (next !== task && TERMINAL.has(next.status) && next.closedAt === 0) {
+      closedCount += 1
+      next = { ...next, closedAt: closedCount }
     }
     if (next !== task) {
       tasks = { ...tasks, [id]: next }
@@ -308,6 +321,7 @@ function applyReplace(state, event, op) {
     tasks,
     folds,
     pendingSummary,
+    closedCount,
     surfaceEpoch: nextEpoch(state),
     turnStartSeq: translateFirst(state.turnStartSeq, shadowed, op, event.seq),
     turnFolded: touched,
@@ -347,6 +361,7 @@ function onBegin(state, meta) {
     reported: false,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
   }
   return {
     ...state,
@@ -413,7 +428,19 @@ function closeBatch(state) {
     const task = /** @type {Task} */ (tasks[id])
     tasks = { ...tasks, [id]: { ...task, endCut: batch.last, status: closedStatus(task) } }
   }
-  return { ...state, tasks, batch: null }
+  // The close ordinal orders the panel's "latest closed" cut. Merged descendants get theirs first so
+  // a parent always outranks the children it closed with (docs/11 §3.2).
+  let closedCount = state.closedCount
+  for (const mergedFirst of [true, false]) {
+    for (const id of batch.ends) {
+      const task = /** @type {Task} */ (tasks[id])
+      if (!task || !TERMINAL.has(task.status) || task.closedAt !== 0) continue
+      if ((task.verdict === null) !== mergedFirst) continue
+      closedCount += 1
+      tasks = { ...tasks, [id]: { ...task, closedAt: closedCount } }
+    }
+  }
+  return { ...state, tasks, batch: null, closedCount }
 }
 
 /**
@@ -578,6 +605,8 @@ export function parseState(value) {
   if (!isRecord(value)) return fail('root')
   if (!Number.isInteger(value.nextId) || /** @type {number} */ (value.nextId) < 1) fail('nextId')
   if (!isStringArray(value.open)) fail('open')
+  if (!Number.isInteger(value.closedCount) || /** @type {number} */ (value.closedCount) < 0)
+    fail('closedCount')
   if (!isStringArray(value.order)) fail('order')
   if (!isRecord(value.tasks)) return fail('tasks')
   for (const id of /** @type {string[]} */ (value.order)) {
@@ -585,6 +614,8 @@ export function parseState(value) {
     if (!isRecord(task) || task.id !== id || typeof task.status !== 'string') fail(`task ${id}`)
     if (!Number.isInteger(task.spanNodes) || /** @type {number} */ (task.spanNodes) < 0)
       fail(`task ${id} spanNodes`)
+    if (!Number.isInteger(task.closedAt) || /** @type {number} */ (task.closedAt) < 0)
+      fail(`task ${id} closedAt`)
   }
   if (value.batch !== null && !isRecord(value.batch)) fail('batch')
   if (!Number.isInteger(value.assistantCount)) fail('assistantCount')
@@ -800,11 +831,16 @@ export function view(state, limit = PANEL_TASK_LIMIT_DEFAULT) {
   const closed = []
   for (const id of state.order) {
     const task = state.tasks[id]
-    if (task && TERMINAL.has(task.status)) closed.push(id)
+    if (task && TERMINAL.has(task.status))
+      closed.push({ id, closedAt: task.closedAt, created: closed.length })
   }
+  // "Latest closed" is close order, not creation order: a long-running task that finishes last must
+  // stay listed even though it was created first. Ties keep creation order so a parent precedes the
+  // children it closed with.
+  closed.sort((a, b) => a.closedAt - b.closedAt || a.created - b.created)
   const hidden = Math.max(0, closed.length - cap)
   /** @type {Set<string>} */
-  const listed = new Set(closed.slice(hidden))
+  const listed = new Set(closed.slice(hidden).map((row) => row.id))
   for (const id of state.order) {
     const task = state.tasks[id]
     if (!task) continue

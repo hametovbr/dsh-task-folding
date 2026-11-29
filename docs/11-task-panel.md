@@ -19,8 +19,9 @@ inside its span.
 
 ## 2. Surface
 
-A tab type in the host's native right Sidebar. Live verification (2026-11-29) confirmed the two
-stages of the registration and the slot's contract:
+A tab type in the host's native right Sidebar. Live client inspection on 2026-11-29 confirmed the
+slot, its standard props and the registry contract; the registration round-trip itself is proven by
+the browser E2E (M9 task 8), which has not run at the time of this document:
 
 1. `ctx.sidebarRightTabs.register(definition)` declares the type: `id: 'dsh-task-folding:panel'`,
    `kind: 'task-folding'`, `title`, and a `guide` entry (title, description, order, icon).
@@ -41,15 +42,22 @@ panel is closed.
 
 ### 3.1 Projection state v3
 
-`stateVersion` moves 2 → 3. The only new field, on both open and closed tasks:
+`stateVersion` moves 2 → 3. New fields:
 
 ```ts
 spanNodes: number   // surface nodes appended while the task was open; 0 before its first one
+closedAt: number    // 1-based close ordinal; 0 until the task reaches a terminal status
 ```
 
-It is incremented in the surface-append row of the reducer for every open task that already has
-`spanStart` (O(open stack) per event, unchanged order of magnitude). The old checkpoint is discarded
-and the log replayed once — the documented cost of a semantic change ([02 §3](02-host-api.md)).
+plus `closedCount: number` on the state — how many tasks have become terminal, so the next `closedAt`
+is `closedCount + 1`. A merged child is numbered before the parent it closed with, so a parent always
+outranks its children in close order.
+
+`spanNodes` is incremented in the surface-append row of the reducer for every open task that already
+has `spanStart` (O(open stack) per event, unchanged order of magnitude). `closedAt` is written at the
+transition to a terminal status — the fold commit, absorption, the below-floor/merged close, or the
+durable delegate failure cap. The old checkpoint is discarded and the log replayed once — the
+documented cost of a semantic change ([02 §3](02-host-api.md)).
 
 ### 3.2 Wire view v3
 
@@ -70,14 +78,23 @@ type PanelTask = {
 
 type View = {
   open: …; folding: …; recent: …            // unchanged, for the dock
-  tasks: PanelTask[]                        // all open + the latest panelTaskLimit closed, creation order
+  tasks: PanelTask[]                        // all non-terminal + the latest panelTaskLimit terminal,
+                                            // by close order, rendered in creation order
   counts: { active: number; done: number; hidden: number }
   truncated: boolean                        // closed tasks left out by the limit
 }
 ```
 
 `tasks` is a pure function of the state; the view keeps its memoization (same reference until a
-listed field changes). A guard test pins the bound: with 200 synthetic tasks and the default limit,
+listed field changes).
+
+The cut is by **close order**, not creation order: a long-running task that finishes last stays
+listed even though it was created first. Ties keep creation order, so a parent is rendered before the
+children it closed with (a parent closes no earlier than its children, so it is never the row the cut
+drops). `counts.active` is every non-terminal task — a task closed with `queued`/`delegate` is still
+waiting for its fold and counts as active; `counts.done` is every terminal task (`folded`,
+`below-floor`, `merged`, `absorbed`, `failed`), including the ones the limit hides; `counts.hidden`
+is `done` minus the terminal rows listed, which is what `truncated` announces. A guard test pins the bound: with 200 synthetic tasks and the default limit,
 the serialized view stays under 64 KiB, so a publication on a task transition cannot turn into a
 megabyte message.
 
@@ -97,29 +114,39 @@ receives it as props, never a module import.
 
 ### 4.2 Presenter (pure, unit-tested)
 
-One package-local chunk (`client.span-view.js`) exports two pure functions and no React:
+One package-local chunk (`client.span-view.js`) exports pure functions and no React:
 
 ```ts
 summaryOf(task: PanelTask, events: readonly SessionEvent[]): SummaryResult
-indexSpan(task: PanelTask, events: readonly SessionEvent[], folds: FoldIndex): StepRow[]
+indexSpan(task: PanelTask, events: readonly SessionEvent[], tasks?: readonly PanelTask[]):
+  { rows: StepRow[], truncated: boolean }
+coverage(events: readonly SessionEvent[], task: PanelTask): boolean
+eventsOf(entries: SessionEventWindow['entries']): SessionEvent[]
+pageSeqOf(task: PanelTask): number | null
 ```
 
 - `summaryOf` resolves `eventAt(endMsgSeq)` → the `tool-call` block whose `id === endCallId` →
   `JSON.parse(arguments).summary`. It reads structured arguments, never model-facing text. It returns
-  `{ kind: 'missing' }` while the task is open, `{ kind: 'delegate', fold: N }` when the verdict was
+  `{ kind: 'missing' }` while the task is active, `{ kind: 'delegate', fold: N }` when the verdict was
   `delegate` (the summary belongs to the generated fold node), and `{ kind: 'text', text }` otherwise.
 - `indexSpan` walks the window entries whose `seq` lies in `(beginCut, endCut]` (for a folded task:
-  the same range; shadowed nodes are still there, ADR 0010) and produces one row per surface node:
-  `{ seq, kind: 'user'|'assistant'|'tool-call'|'tool-result'|'fold'|'compaction', label, toolName? }`.
-  A nested task's fold node becomes a `fold` row naming that task; its own span is shown when the
-  child is expanded, not duplicated in the parent.
-- Both functions are bounded: at most 400 rows per task, then `truncated: true` with a page control.
+  the same range; shadowed nodes are still there, ADR 0010) and produces one row per event it lists:
+  the surface nodes `{ seq, kind: 'user'|'assistant'|'tool-result', label, toolName? }`, the
+  `tool/call` events that name them (`kind: 'tool-call'`), and one row per replacement node. A
+  replacement is a `fold` row when one of the listed tasks records its seq as `fold.nodeSeq` — the row
+  is named `<id> · <title>` from the view, never from the model-facing fold text — and a `compaction`
+  row otherwise. The non-surface `compaction/summary` event gets no row of its own: one row per node,
+  no duplication. A nested task's fold row names that task; its own span is shown when the child is
+  expanded, not duplicated in the parent.
+- Both functions are bounded: at most 400 rows per task, then `truncated: true` and the component
+  renders the "first N steps" footer.
 
 ### 4.3 Paging and states
 
-On first expand of a task, the component checks whether the window covers `min(seq of the span)`.
-If not, it calls `loadThrough` and renders the loading state; on failure it renders the error and a
-retry. The states the page must render instead of a blank list: `open-task` (no summary yet),
+On first expand of a task, the component checks whether the window covers the task's span
+(`coverage`: the window's first seq is at or below the span start and, for a closed task, its last seq
+reaches `endCut`). If not, it calls `loadThrough(pageSeqOf(task))` and renders the loading state; on
+failure it renders the error and a retry. The states the page must render instead of a blank list: `open-task` (no summary yet),
 `delegate` (summary lives in the fold node), `history-loading`, `history-error`,
 `history-unavailable` (`hasMore === false` and the span is still outside the window — a log that
 starts after the task), `truncated`.

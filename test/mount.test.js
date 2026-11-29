@@ -338,6 +338,7 @@ function delegateTask() {
     reported: true,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
   }
 }
 

@@ -156,9 +156,11 @@ The summary text itself is NOT copied into meta: it already lives in the `task_e
 
 ### 4.2 Projection state
 
-Key `taskFolding`, `stateVersion: 2`. The authoritative typedefs are in `host/domain/types.js`; this is a summary.
+Key `taskFolding`, `stateVersion: 3`. The authoritative typedefs are in `host/domain/types.js`; this is a summary.
 Version 2 added the turn boundary (`turnSeq`, `turnStartSeq`) and `turnFolded` for the implicit turn fold
-(§5.6); the host discards a version-1 checkpoint and replays the log.
+(§5.6). Version 3 adds `spanNodes` and the durable close ordinal (`closedAt` per task, `closedCount` on
+the state) for the sidebar task panel ([11 §3](11-task-panel.md)). The host discards an older checkpoint
+and replays the log.
 
 ```ts
 type State = {
@@ -166,6 +168,7 @@ type State = {
   open: string[]                   // stack, outermost first
   tasks: Record<string, Task>
   order: string[]                  // task ids in creation order
+  closedCount: number              // tasks that reached a terminal status; the next close ordinal
   batch: Batch | null              // the in-flight batch IF it carries one of our calls
   assistantCount: number           // running count of assistant/message events (task age)
   folds: FoldRow[]                 // every compaction/summary in log order (recall index)
@@ -192,6 +195,7 @@ type Task = {
   reported: boolean                // an assistant/message arrived after the end batch closed
   failures: number                 // compaction failures seen while waiting as 'delegate'
   foldIndex: number | null         // index into folds once folded
+  closedAt: number                 // 1-based close ordinal; 0 until the task reaches a terminal status
 }
 
 type Batch = { msgSeq: number; waiting: string[]; last: number; begins: string[]; ends: string[] }
@@ -467,7 +471,9 @@ Age is `assistantCount - task.openedAt`, both maintained by the projection in O(
 - **Dock** (`conversation.input.dock` — renders on the home screen and in conversations, unlike `conversation.composer.dock`; M0 Q7), hidden by default (`showTaskBar`): the open stack outermost-first with the innermost highlighted, plus "N folding" and the last fold title. Reads only the wire view.
 - **Settings card** (`plugins.bundle.config`): the `Config` fields below.
 - **Panel** (`sidebar.right.pane.tab`, keyed `dsh-task-folding:panel`, session-scoped; [11](11-task-panel.md)): the session's task tree with a binary status and, per task, its summary and the exact steps of its span. The tree, statuses and pointers come from wire view v3 (`tasks`, `counts`, `truncated`); the summary and the step rows are resolved lazily from the session event window by the seqs the view names ([ADR 0010](adr/0010-task-panel-detail-channel.md)), with `session.loadThrough` for a task older than the loaded window. Read-only, no setting of its own.
-- Wire view v3 adds `tasks` (all open tasks plus the latest `panelTaskLimit` closed ones, default 30), `counts` and `truncated`; the projection state adds `spanNodes` and becomes `stateVersion: 3`.
+- Wire view v3 adds `tasks` (every open task plus the latest `panelTaskLimit` closed ones by close
+  order, default 30), `counts` and `truncated`; the projection state adds `spanNodes`, `closedAt` and
+  `closedCount`, and becomes `stateVersion: 3`.
 - The Client never derives task state: the presenter renders events addressed by seqs the view carries, and nothing else.
 - Locales: `en` required; `ru` for the panel.
 

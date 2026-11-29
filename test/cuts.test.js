@@ -53,6 +53,7 @@ function task(/** @type {Partial<import('../host/domain/types.js').Task>} */ fie
     reported: false,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
     ...fields,
   }
 }

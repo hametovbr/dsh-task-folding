@@ -29,6 +29,7 @@ function task(/** @type {Partial<Task>} */ fields) {
     reported: true,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
     ...fields,
   }
 }

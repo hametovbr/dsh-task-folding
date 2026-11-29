@@ -58,6 +58,7 @@
  * @property {boolean} reported  an assistant/message arrived after the end batch closed
  * @property {number} failures   compaction failures observed while waiting as 'delegate'
  * @property {number | null} foldIndex index into State.folds once folded
+ * @property {number} closedAt   1-based close ordinal; 0 until the task reaches a terminal status
  */
 
 /**
@@ -98,6 +99,7 @@
  * @property {string[]} open stack, outermost first
  * @property {Record<string, Task>} tasks
  * @property {string[]} order task ids in creation order
+ * @property {number} closedCount number of tasks that reached a terminal status (the close ordinal)
  * @property {Batch | null} batch
  * @property {number} assistantCount
  * @property {FoldRow[]} folds

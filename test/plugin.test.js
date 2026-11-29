@@ -206,6 +206,7 @@ test('the pre-step handler appends one stale-task hint to the host decision', as
     reported: false,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
   }
   fake.setState({ ...fake.state, open: ['T1'], tasks: { T1: task }, order: ['T1'], assistantCount: 30 })
   const decision = { kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }] }
@@ -242,6 +243,7 @@ test('the pre-step handler publishes a hint only once per key', async () => {
     reported: false,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
   }
   const state = { ...fake.state, open: ['T1'], tasks: { T1: task }, order: ['T1'], assistantCount: 30 }
   fake.setState({ ...state, hintKey: 'T1:25' })
@@ -276,6 +278,7 @@ function taskRecord(patch = {}) {
     reported: false,
     failures: 0,
     foldIndex: null,
+    closedAt: 0,
     ...patch,
   }
 }

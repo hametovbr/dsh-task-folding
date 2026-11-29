@@ -604,29 +604,56 @@ test('spanNodes counts every surface node of the span', () => {
   assert.equal(row?.span.spanStart, task(sim, 'T1').spanStart)
 })
 
-test('the panel lists every open task and only the latest closed ones', () => {
+test('the panel lists every open task and the latest closed ones by close order', () => {
   const sim = new Sim()
-  for (let index = 0; index < 5; index += 1) {
-    sim.begin(`done ${index}`)
+  // T1 is created first and closes last, so creation order and close order disagree on purpose:
+  // the panel must keep the task that just finished, not the tasks that were created last.
+  sim.begin('long one')
+  sim.work()
+  for (let index = 0; index < 4; index += 1) {
+    sim.begin(`quick ${index}`)
     sim.work()
     sim.end({ verdict: 'below-floor' })
   }
-  sim.begin('still open')
+  sim.end({ verdict: 'below-floor' })
   const bounded = view(sim.state, 2)
   assert.deepEqual(
     bounded.tasks.map((row) => row.id),
-    ['T4', 'T5', 'T6'],
+    ['T1', 'T5'],
   )
-  assert.deepEqual(bounded.counts, { active: 1, done: 5, hidden: 3 })
+  // `done` counts every terminal task, `below-floor` included; `hidden` is done minus listed.
+  assert.deepEqual(bounded.counts, { active: 0, done: 5, hidden: 3 })
   assert.equal(bounded.truncated, true)
   // The limit is part of the memoization key: the same limit returns the same object.
   assert.equal(view(sim.state, 2), bounded)
   const all = view(sim.state, 50)
-  assert.equal(all.tasks.length, 6)
+  assert.equal(all.tasks.length, 5)
   assert.equal(all.truncated, false)
-  assert.deepEqual(all.counts, { active: 1, done: 5, hidden: 0 })
+  assert.deepEqual(all.counts, { active: 0, done: 5, hidden: 0 })
   // A different limit is a different view, not the cached one.
   assert.notEqual(view(sim.state, 3), bounded)
+})
+
+test('a parent that closed with merged children outranks them at the limit', () => {
+  const sim = new Sim()
+  sim.begin('older')
+  sim.work()
+  sim.end({ verdict: 'below-floor' })
+  // One batch closes T2 (the target) and T3 (its open child), which closes as `merged`.
+  sim.begin('outer')
+  sim.work()
+  sim.begin('inner')
+  sim.work()
+  sim.end({ id: 'T2', verdict: 'below-floor' })
+  assert.equal(task(sim, 'T2').status, 'below-floor')
+  assert.equal(task(sim, 'T3').status, 'merged')
+  sim.work()
+  const bounded = view(sim.state, 1)
+  assert.deepEqual(
+    bounded.tasks.map((row) => row.id),
+    ['T2'],
+  )
+  assert.deepEqual(bounded.counts, { active: 0, done: 3, hidden: 2 })
 })
 
 test('the panel view stays under the size guard with 200 tasks', () => {

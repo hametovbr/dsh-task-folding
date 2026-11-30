@@ -36,7 +36,12 @@ const DEFAULT_TARGETS = [
   },
   {
     target: 'host/domain/planner.js',
-    tests: ['test/planner.test.js', 'test/fold-runner.test.js', 'test/properties.test.js'],
+    tests: [
+      'test/planner.test.js',
+      'test/fold-runner.test.js',
+      'test/properties.test.js',
+      'test/implicit-turn.test.js',
+    ],
   },
 ]
 

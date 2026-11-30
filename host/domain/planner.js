@@ -73,7 +73,8 @@ export function resolveRegion(task, nodes) {
 
 /**
  * The span of the turn that just ended without a fold (docs/03 §5.6, docs/07 Q10): from the first
- * surface node after the latest turn boundary through the last node of the surface.
+ * surface node after the latest turn boundary through the last node of the surface, never covering
+ * the system prompt at surface node 0.
  *
  * The rule answers null unless all of the following hold:
  *
@@ -99,8 +100,12 @@ export function implicitTurnSpan(state, session, settings, estimator) {
   const nodes = session.surface.nodes
   const startIndex = nodes.indexOf(start)
   if (startIndex === -1) return null
+  // A fresh session records the system prompt as the turn's first surface node, so the boundary can
+  // be that node; the host refuses a compaction that shadows it (`assertSystemHeadRewrite`, docs/02
+  // §6), and the refused commit leaves a summary the reader rejects. Fold from the node after it.
+  const firstIndex = startIndex === 0 && isProtectedHead(session, start) ? 1 : startIndex
   const endIndex = nodes.length - 1
-  if (endIndex < startIndex) return null
+  if (endIndex < firstIndex) return null
   // (a) and (b): nothing the turn's own fold could shadow is still owed to a task.
   if (state.open.length > 0) return null
   if (state.turnFolded) return null
@@ -111,6 +116,22 @@ export function implicitTurnSpan(state, session, settings, estimator) {
   // (d) before (c): the floor costs a host estimation pass over the span, and a disabled rule must
   // not pay for it.
   if (!settings.implicitTurnFold) return null
-  if (estimator.regionTokens(session, nodes, startIndex, endIndex) < settings.minSpanTokens) return null
-  return { startSeq: start, endSeq: /** @type {number} */ (nodes[endIndex]) }
+  if (estimator.regionTokens(session, nodes, firstIndex, endIndex) < settings.minSpanTokens) return null
+  return {
+    startSeq: /** @type {number} */ (nodes[firstIndex]),
+    endSeq: /** @type {number} */ (nodes[endIndex]),
+  }
+}
+
+/**
+ * Whether a surface position holds the system prompt, the one node a compaction may never shadow:
+ * the host protects surface node 0 while it is a `system/message` and lets every later system node
+ * be shadowed (`assertSystemHeadRewrite` in `dsh-session/src/surface.ts`, docs/02 §6).
+ *
+ * @param {import('./estimate.js').SessionLike} session
+ * @param {number} seq
+ * @returns {boolean}
+ */
+function isProtectedHead(session, seq) {
+  return session.eventAt(seq)?.type === 'system/message'
 }

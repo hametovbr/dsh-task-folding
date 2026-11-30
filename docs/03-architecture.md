@@ -349,7 +349,9 @@ model still gets the benefit. Q10 is settled: implemented, **on by default** (`i
 **The rule.** `implicitTurnSpan(state, session, settings, estimator)` in `host/domain/planner.js`
 returns `{ startSeq, endSeq }` or `null` for the turn that just ended. The span runs from
 `state.turnStartSeq` (the first surface node after the latest `turn/start`, tracked by the projection,
-§4.2) through the last surface node. It is non-null only when:
+§4.2) through the last surface node, and it never covers the system prompt at surface node 0: the host
+refuses any compaction whose replacement shadows that node (02 §6), so a boundary that *is* that node
+folds from the node after it, and a turn holding nothing else has no span. It is non-null only when:
 
 - (a) no task is open (`state.open` is empty);
 - (b) no replacement touched a live task in this turn (`state.turnFolded` is false) **and** no closed

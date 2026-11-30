@@ -657,17 +657,50 @@ test('a busy lock keeps the generated text for the next boundary', async () => {
   assert.equal(at(sim.state.folds, 0).taskId, null)
 })
 
-test('a turn that starts at the very first surface node is still foldable', () => {
-  // `turnStartSeq` is a seq, and the host numbers events from zero: a boundary at 0 is a real
-  // position, not "absent" (a mutant `start < 0 -> start < 1` would refuse this turn).
+test('a turn boundary on the system prompt folds from the node after it', () => {
+  // A fresh session records the system prompt as the turn's first surface node, so the boundary can
+  // be that node; the host refuses a compaction that shadows it (`assertSystemHeadRewrite`), and the
+  // refused commit leaves a `compaction/summary` the reader rejects on the next open. The span must
+  // therefore start at the node after the system prompt.
   const sim = new Sim()
   turnStart(sim)
-  const first = /** @type {number} */ (sim.nodes[0])
-  assert.equal(typeof first, 'number')
+  const user = /** @type {number} */ (sim.user('turn request'))
+  sim.work(2)
+  const nodes = sessionOf(sim).surface.nodes
+  assert.equal(nodes[0], 0, 'the simulator opens on the system prompt')
   const state = { ...sim.state, turnStartSeq: 0, turnFolded: false }
   const settings = { ...defaults(), minSpanTokens: 0 }
-  const span = implicitTurnSpan(state, sessionOf(sim), settings, new SpanEstimator(fakeMeter()))
-  assert.deepEqual(span, { startSeq: 0, endSeq: sim.nodes.at(-1) })
+  assert.deepEqual(implicitTurnSpan(state, sessionOf(sim), settings, new SpanEstimator(fakeMeter())), {
+    startSeq: user,
+    endSeq: nodes.at(-1),
+  })
+})
+
+test('a turn boundary on the system prompt with nothing after it has no span', () => {
+  const sim = new Sim()
+  const state = { ...sim.state, turnStartSeq: 0, turnFolded: false }
+  const settings = { ...defaults(), minSpanTokens: 0 }
+  assert.equal(implicitTurnSpan(state, sessionOf(sim), settings, new SpanEstimator(fakeMeter())), null)
+})
+
+test('a later system message is not protected and can start a span', () => {
+  // The host protects surface node 0 only: a system node appended mid-turn is ordinary content.
+  const sim = new Sim()
+  turnStart(sim)
+  sim.user('turn request')
+  const system = sim.push({
+    type: 'system/message',
+    data: { role: 'system', content: [{ type: 'text', text: 'runtime reminder' }] },
+    surfaceOp: 'append',
+  })
+  sim.work(1)
+  const nodes = sessionOf(sim).surface.nodes
+  const state = { ...sim.state, turnStartSeq: system, turnFolded: false }
+  const settings = { ...defaults(), minSpanTokens: 0 }
+  assert.deepEqual(implicitTurnSpan(state, sessionOf(sim), settings, new SpanEstimator(fakeMeter())), {
+    startSeq: system,
+    endSeq: nodes.at(-1),
+  })
 })
 
 test('a boundary that is not on the surface has no span', () => {
@@ -686,6 +719,7 @@ test('a boundary that is not on the surface has no span', () => {
 
 test('a turn that starts at the last node has a one-node span, not none', () => {
   const sim = new Sim()
+  sim.user('turn request')
   const last = /** @type {number} */ (sim.nodes.at(-1))
   assert.equal(typeof last, 'number')
   const state = { ...sim.state, turnStartSeq: last, turnFolded: false }

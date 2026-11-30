@@ -17,7 +17,7 @@ stay in the session log and can be brought back on demand with `fold_recall`.
 ```sh
 dsh plugin add dsh-task-folding                # from the registry, once published
 dsh plugin add /path/to/dsh-task-folding        # or from a checkout, as a link
-dsh plugin add ./dsh-task-folding-0.3.0.tgz     # or from a packed tarball: a frozen copy
+dsh plugin add ./dsh-task-folding-0.3.1.tgz     # or from a packed tarball: a frozen copy
 ```
 
 A new bundle is resolved at boot, so restart DSH afterwards; `dsh --profile <p> --dump-config` shows

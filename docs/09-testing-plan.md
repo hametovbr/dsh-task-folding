@@ -117,11 +117,20 @@ scoped by `needs: verify` (the hook would bill the live E2E a second time), and 
 goes to `next` rather than `latest`. `accept` then installs the package **from the registry** into a
 scratch profile and runs the scripted session — the release form of T5 above — so the uploaded artifact
 is what gets proven; it runs after the upload because the version does not exist earlier, and a failure
-there is fixed by the next release, not by a re-run. Owner action once: the repository secrets
-`NPM_TOKEN` (a token that publishes without an interactive OTP — a granular token with "Read and write"
-and 2FA bypass, or a classic automation token; a one-time-password-only token fails the upload) and
-`DEEPSEEK_API_KEY` (already required by the nightly E2E). Both live jobs spend model tokens, so a
-release is not free: the gate runs one scripted session and the acceptance job runs another.
+there is fixed by the next release, not by a re-run. The upload authenticates by **trusted publishing**
+(OIDC), not by a repository token: the `publish` job holds `id-token: write`, writes no auth token to
+`.npmrc`, and upgrades npm itself (`npm@^11.5.1` — setup-node's Node 22 ships npm 10, below the CLI floor
+for OIDC), so there is no long-lived credential to rotate and provenance is attested automatically (public
+repository, public package, GitHub-hosted runner). The npmjs.com side is one setting on the package page —
+Settings → Trusted publishing → GitHub Actions with `hametovbr` / `dsh-task-folding` / workflow filename
+`release.yml` / empty environment / "Allow npm publish" ticked (a configuration created after 2026-09-03
+permits only `npm stage publish` until that box is), and it must complete its first successful publish
+within two days or it expires. Two ordering facts follow: the first publish cannot use trusted publishing,
+because the setting only exists on an already-published package, so `0.3.1` went out from the owner's shell
+with `npm publish --access public` (the `prepublishOnly` hook runs the same nine gates); and every later
+version comes from the workflow. The only repository secret the workflow needs is `DEEPSEEK_API_KEY`
+(already required by the nightly E2E). Both live jobs spend model tokens, so a release is not free: the gate
+runs one scripted session and the acceptance job runs another.
 
 ## 4. Order and dependencies
 

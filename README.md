@@ -109,10 +109,11 @@ npm run release:check  # every gate a release must pass, including contract and 
 
 A published GitHub Release on a tag that names the `package.json` version is what uploads to npm:
 `.github/workflows/release.yml` (1) runs the same `npm run release:check` gate on that tag and refuses a
-tag, version or registry state it disagrees with, (2) publishes with provenance as `latest` (or `next`
-for a pre-release version), and (3) reinstalls the package **from the registry** into a scratch profile
-for the headless acceptance run. It needs the repository secrets `NPM_TOKEN` (a token that publishes
-without an interactive one-time password) and `DEEPSEEK_API_KEY`. Details: [docs/09 §3](docs/09-testing-plan.md).
+tag, version or registry state it disagrees with, (2) publishes as `latest` (or `next` for a pre-release
+version) through **trusted publishing** — OIDC, no repository token, npm upgraded to the CLI version OIDC
+needs, provenance attested automatically — and (3) reinstalls the package **from the registry** into a
+scratch profile for the headless acceptance run. The only secret it needs is `DEEPSEEK_API_KEY`; the
+publisher itself is one setting on the package page (Details: [docs/09 §3](docs/09-testing-plan.md)).
 
 The design lives in [`docs/`](docs/README.md); [`HANDOFF.md`](HANDOFF.md) says where the work stands.
 

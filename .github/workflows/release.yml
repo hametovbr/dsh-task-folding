@@ -8,12 +8,25 @@ name: release
 # job then passes `--ignore-scripts`: the hook would bill the live E2E a second time, and `needs:
 # verify` already made the gate run on exactly this commit.
 #
-# Owner-provided repository secrets (docs/09 §3, "Release publishing"):
-#   NPM_TOKEN         may publish without an interactive OTP: a granular token with "Read and write"
-#                     and 2FA bypass, or a classic automation token. The CI runner cannot answer a
-#                     one-time password, so a token that cannot bypass 2FA fails the upload.
-#   DEEPSEEK_API_KEY  the model key the live E2E spends (already required by the nightly workflow).
-# Provenance (`--provenance`) needs `id-token: write` and a public repository.
+# Authentication is trusted publishing (OIDC), not a repository secret: npm exchanges the workflow's
+# `id-token: write` identity for a short-lived publish token, so there is no long-lived credential to
+# rotate, and provenance is generated automatically. One npmjs.com setting must name this file
+# exactly — package → Settings → Trusted publishing → GitHub Actions:
+#   Organization or user   hametovbr
+#   Repository             dsh-task-folding
+#   Workflow filename      release.yml     (the filename only, case-sensitive, .yml included)
+#   Environment name       (empty: this workflow declares no environment)
+#   Allowed actions        "Allow npm publish" must be ticked — a configuration created after
+#                          2026-09-03 permits only `npm stage publish` until it is.
+# The publish job upgrades npm itself: trusted publishing needs npm >= 11.5.1, while setup-node's
+# Node 22 ships npm 10, and OIDC is supported on GitHub-hosted runners only. A new configuration must
+# complete its first successful publish within two days or it expires.
+#
+# The first publish of a package cannot use trusted publishing — the setting lives on an existing
+# package page — so 0.3.1 went out from the owner's shell with `npm publish --access public`; every
+# later version comes from here.
+#
+# Owner-provided repository secret: DEEPSEEK_API_KEY, the model key both live jobs spend.
 
 on:
   release:
@@ -104,27 +117,35 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+      id-token: write # the OIDC identity npm exchanges for a short-lived publish token
     steps:
       - name: Check out the released tag
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
+      # `registry-url` pins the registry in .npmrc; no auth token is written, so the CLI takes the
+      # OIDC path. No dependency cache in a release build (docs.npmjs.com/trusted-publishers).
       - name: Set up Node 22 and the npm registry
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
           registry-url: https://registry.npmjs.org
+      # setup-node's Node 22 bundles npm 10; trusted publishing needs 11.5.1 or later.
+      - name: Upgrade npm for OIDC publishing
+        run: |
+          set -euo pipefail
+          npm install --global "npm@^11.5.1"
+          npm --version
+          node --version
       - name: Install dependencies
         run: npm ci
       - name: Show what npm will upload
         run: npm pack --dry-run
       # `--ignore-scripts` is safe here and only here: `needs: verify` ran the same gate on this
-      # commit, and the hook would run the live E2E again. A prerelease goes to `next`, not `latest`.
-      - name: Publish with provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # commit, and the hook would run the live E2E again. Provenance needs no flag under trusted
+      # publishing — npm attests automatically from a public repository. A prerelease goes to
+      # `next`, not `latest`.
+      - name: Publish with trusted publishing
         run: |
           set -euo pipefail
           version="$(node -p 'require("./package.json").version')"
@@ -132,7 +153,7 @@ jobs:
             *-*) dist_tag=next ;;
             *) dist_tag=latest ;;
           esac
-          npm publish --access public --provenance --ignore-scripts --tag "$dist_tag"
+          npm publish --access public --ignore-scripts --tag "$dist_tag"
       - name: Read the registry back
         run: |
           set -euo pipefail

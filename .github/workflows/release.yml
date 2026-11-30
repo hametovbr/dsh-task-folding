@@ -122,10 +122,14 @@ jobs:
       # The asset name carries the version, so a consumer can build the URL from the tag alone. The
       # checksum file sits beside the tarball and is checked by the acceptance job exactly the way a
       # consumer would check it.
+      #
+      # `dist` must exist before packing: `npm pack --pack-destination` writes into an existing
+      # directory only and dies with ENOENT on the tarball path (exit 254) when it is missing.
       - name: Build the tarball and its checksum
         run: |
           set -euo pipefail
           version="$(node -p 'require("./package.json").version')"
+          mkdir -p dist
           npm pack --pack-destination dist
           tarball="dist/dsh-task-folding-${version}.tgz"
           test -f "$tarball"

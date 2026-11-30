@@ -1,0 +1,197 @@
+name: release
+
+# Publishing this package happens here and nowhere else: a published GitHub Release on a tag that
+# names the `package.json` version is what uploads it to npm.
+#
+# The gate is `npm run release:check` — the same script `prepublishOnly` runs — as its own job on the
+# released tag, so a failure reads as a gate failure rather than as an upload failure. The publish
+# job then passes `--ignore-scripts`: the hook would bill the live E2E a second time, and `needs:
+# verify` already made the gate run on exactly this commit.
+#
+# Owner-provided repository secrets (docs/09 §3, "Release publishing"):
+#   NPM_TOKEN         may publish without an interactive OTP: a granular token with "Read and write"
+#                     and 2FA bypass, or a classic automation token. The CI runner cannot answer a
+#                     one-time password, so a token that cannot bypass 2FA fails the upload.
+#   DEEPSEEK_API_KEY  the model key the live E2E spends (already required by the nightly workflow).
+# Provenance (`--provenance`) needs `id-token: write` and a public repository.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish; it must equal the package.json version'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Two releases must never interleave; a queued one still waits instead of cancelling a live upload.
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Release gate on the released tag
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the released tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Set up Node 22 with the npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      # A release whose tag and version disagree, or whose version is already on the registry, must
+      # stop before spending an E2E run: npm versions are immutable, so the second case cannot be
+      # fixed by re-running this workflow.
+      - name: Check the tag, the version and the registry
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          tag="${TAG#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::tag ${TAG} does not name the package.json version ${version}"
+            exit 1
+          fi
+          if npm view "dsh-task-folding@${version}" version >/dev/null 2>&1; then
+            echo "::error::dsh-task-folding@${version} is already published; npm versions are immutable"
+            exit 1
+          fi
+          echo "releasing dsh-task-folding@${version}"
+      - name: Install the pinned host and pnpm for the live E2E
+        env:
+          DSH_VERSION: 0.2.2-rc.5
+        run: |
+          npm install --global "@deepseek-ai/dsh@${DSH_VERSION}" pnpm@11
+          dsh --version
+      - name: Require the model key
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "${DEEPSEEK_API_KEY}" ]; then
+            echo "::error::DEEPSEEK_API_KEY is not configured; the release gate runs the live E2E"
+            exit 1
+          fi
+      # Every gate slot: the seven offline ones, `contract` against the published host packages and
+      # the live E2E. `probe:advisor` reports itself skipped where that package is absent.
+      - name: Run every release gate
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: npm run release:check
+      - name: Upload the gate logs when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-logs
+          path: |
+            .tmp/npmlogs
+            .tmp/e2e-headless/logs
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish dsh-task-folding to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the released tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Set up Node 22 and the npm registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: Install dependencies
+        run: npm ci
+      - name: Show what npm will upload
+        run: npm pack --dry-run
+      # `--ignore-scripts` is safe here and only here: `needs: verify` ran the same gate on this
+      # commit, and the hook would run the live E2E again. A prerelease goes to `next`, not `latest`.
+      - name: Publish with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          case "$version" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          npm publish --access public --provenance --ignore-scripts --tag "$dist_tag"
+      - name: Read the registry back
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          published="$(npm view "dsh-task-folding@${version}" version)"
+          if [ "$published" != "$version" ]; then
+            echo "::error::the registry answered ${published} for ${version}"
+            exit 1
+          fi
+          npm view dsh-task-folding dist-tags
+      - name: Upload the npm logs when the upload fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-publish-logs
+          path: .tmp/npmlogs
+          if-no-files-found: ignore
+
+  accept:
+    name: Install the published package in a scratch profile
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the released tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Set up Node 22 with the npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install the pinned host and pnpm for the live E2E
+        env:
+          DSH_VERSION: 0.2.2-rc.5
+        run: |
+          npm install --global "@deepseek-ai/dsh@${DSH_VERSION}" pnpm@11
+          dsh --version
+      - name: Require the model key
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "${DEEPSEEK_API_KEY}" ]; then
+            echo "::error::DEEPSEEK_API_KEY is not configured; the acceptance run needs it"
+            exit 1
+          fi
+      # The release form of docs/09 T5: the scratch profile installs the package from the registry
+      # instead of this checkout, so this proves the uploaded artifact, not the tree. It runs after
+      # the upload because the version only exists then; a failure here is fixed by the next release.
+      - name: Run the scripted session against the published package
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: npm run e2e -- --plugin "dsh-task-folding@$(node -p 'require("./package.json").version')"
+      - name: Upload the turn logs when a check fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-acceptance-logs
+          path: .tmp/e2e-headless/logs
+          if-no-files-found: ignore

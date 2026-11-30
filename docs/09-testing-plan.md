@@ -107,6 +107,22 @@ secret in place the nightly is green on GitHub Actions since 2026-11-26 (run 458
 first dispatch with a secret did fail — the value was a different key and DeepSeek answered 401 — and the
 run now prints the host's own message instead of retrying a turn that died on it.
 
+**Release publishing (2026-11-30).** The only upload path outside the owner's shell is a published GitHub
+Release whose tag names the `package.json` version: `.github/workflows/release.yml` runs three jobs on
+that tag. `verify` checks the tag, the version and the registry — a version that already exists fails
+before any model call, because npm versions are immutable — and then runs `npm run release:check`, the
+same nine gate slots `prepublishOnly` runs. `publish` uploads the same commit with
+`npm publish --access public --provenance --ignore-scripts --tag <latest|next>`; `--ignore-scripts` is
+scoped by `needs: verify` (the hook would bill the live E2E a second time), and a pre-release version
+goes to `next` rather than `latest`. `accept` then installs the package **from the registry** into a
+scratch profile and runs the scripted session — the release form of T5 above — so the uploaded artifact
+is what gets proven; it runs after the upload because the version does not exist earlier, and a failure
+there is fixed by the next release, not by a re-run. Owner action once: the repository secrets
+`NPM_TOKEN` (a token that publishes without an interactive OTP — a granular token with "Read and write"
+and 2FA bypass, or a classic automation token; a one-time-password-only token fails the upload) and
+`DEEPSEEK_API_KEY` (already required by the nightly E2E). Both live jobs spend model tokens, so a
+release is not free: the gate runs one scripted session and the acceptance job runs another.
+
 ## 4. Order and dependencies
 
 T0 → T1 → T2 → T3 can run in parallel after T0 (different files, no shared fixtures); T4 needs T2/T3 to

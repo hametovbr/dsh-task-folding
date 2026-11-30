@@ -725,6 +725,23 @@ test('a closed task in the order does not block the turn fold', () => {
   })
 })
 
+test('a task that is still waiting blocks the turn fold', () => {
+  // The other half of the same guard: `task && WAITING.has(status)` asks "is a task still waiting",
+  // not "does a task exist". The pair with the test above pins both directions at the rule, so the
+  // guard cannot pass by answering the wrong question.
+  const sim = new Sim()
+  turnStart(sim)
+  const user = /** @type {number} */ (sim.user('turn request'))
+  sim.begin('a task waiting for its own fold')
+  sim.work(2)
+  sim.end()
+  assert.equal(sim.state.tasks.T1?.status, 'queued')
+  assert.deepEqual(sim.state.open, [])
+  const state = { ...sim.state, turnStartSeq: user, turnFolded: false }
+  const settings = { ...defaults(), minSpanTokens: 0 }
+  assert.equal(implicitTurnSpan(state, sessionOf(sim), settings, new SpanEstimator(fakeMeter())), null)
+})
+
 test('a boundary that is not on the surface has no span', () => {
   const sim = new Sim()
   const state = { ...sim.state, turnStartSeq: 999_999, turnFolded: false }

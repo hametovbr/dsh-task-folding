@@ -703,6 +703,28 @@ test('a later system message is not protected and can start a span', () => {
   })
 })
 
+test('a closed task in the order does not block the turn fold', () => {
+  // The waiting-task guard must ask whether a task is still waiting, not whether one exists: a task
+  // that closed as below-floor is terminal, and the turn's own fold still runs around it.
+  const sim = new Sim()
+  turnStart(sim)
+  const user = /** @type {number} */ (sim.user('turn request'))
+  sim.begin('a task that never reached the floor')
+  sim.work(1)
+  sim.end({ verdict: 'below-floor' })
+  sim.work(1)
+  assert.deepEqual(Object.keys(sim.state.tasks), ['T1'])
+  assert.equal(sim.state.tasks.T1?.status, 'below-floor')
+  assert.deepEqual(sim.state.open, [])
+  const nodes = sessionOf(sim).surface.nodes
+  const state = { ...sim.state, turnStartSeq: user, turnFolded: false }
+  const settings = { ...defaults(), minSpanTokens: 0 }
+  assert.deepEqual(implicitTurnSpan(state, sessionOf(sim), settings, new SpanEstimator(fakeMeter())), {
+    startSeq: user,
+    endSeq: nodes.at(-1),
+  })
+})
+
 test('a boundary that is not on the surface has no span', () => {
   const sim = new Sim()
   const state = { ...sim.state, turnStartSeq: 999_999, turnFolded: false }

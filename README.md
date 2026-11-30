@@ -15,9 +15,20 @@ stay in the session log and can be brought back on demand with `fold_recall`.
 ## Install
 
 ```sh
-dsh plugin add dsh-task-folding                # from the registry, once published
-dsh plugin add /path/to/dsh-task-folding        # or from a checkout, as a link
-dsh plugin add ./dsh-task-folding-0.3.1.tgz     # or from a packed tarball: a frozen copy
+# the release asset: a frozen copy, and the unit every release publishes
+dsh plugin add https://github.com/hametovbr/dsh-task-folding/releases/download/v0.3.1/dsh-task-folding-0.3.1.tgz
+dsh plugin add github:hametovbr/dsh-task-folding#v0.3.1    # or straight from the repository
+dsh plugin add /path/to/dsh-task-folding                   # or from a checkout, as a link
+```
+
+There is no registry publication: the release is the distribution point
+([ADR 0011](docs/adr/0011-github-release-distribution.md)). Each release attaches the tarball, its
+checksum and a build attestation, so an install can be checked before it is trusted — swap the version
+in all three lines for the release you want:
+
+```sh
+sha256sum -c dsh-task-folding-0.3.1.tgz.sha256
+gh attestation verify dsh-task-folding-0.3.1.tgz --repo hametovbr/dsh-task-folding
 ```
 
 A new bundle is resolved at boot, so restart DSH afterwards; `dsh --profile <p> --dump-config` shows
@@ -104,16 +115,15 @@ npm run lint        # eslint + prettier --check
 npm run perf        # latency guards (kept out of `npm test`: they measure wall time)
 npm run contract    # live check against a published DSH release (weekly in CI)
 npm run e2e         # headless end-to-end session against a scratch DSH home (nightly in CI; needs an API key)
-npm run release:check  # every gate a release must pass, including contract and e2e (runs on npm publish)
+npm run release:check  # every gate a release must pass, including contract and e2e
 ```
 
-A published GitHub Release on a tag that names the `package.json` version is what uploads to npm:
+A published GitHub Release on a tag that names the `package.json` version is the release:
 `.github/workflows/release.yml` (1) runs the same `npm run release:check` gate on that tag and refuses a
-tag, version or registry state it disagrees with, (2) publishes as `latest` (or `next` for a pre-release
-version) through **trusted publishing** — OIDC, no repository token, npm upgraded to the CLI version OIDC
-needs, provenance attested automatically — and (3) reinstalls the package **from the registry** into a
+tag that disagrees with `package.json`, (2) packs the gated tree, writes the checksum beside the tarball,
+attests it and attaches both files to the release, and (3) installs the **attached** tarball into a
 scratch profile for the headless acceptance run. The only secret it needs is `DEEPSEEK_API_KEY`; the
-publisher itself is one setting on the package page (Details: [docs/09 §3](docs/09-testing-plan.md)).
+upload uses the workflow's own `GITHUB_TOKEN` (Details: [docs/09 §3](docs/09-testing-plan.md)).
 
 The design lives in [`docs/`](docs/README.md); [`HANDOFF.md`](HANDOFF.md) says where the work stands.
 

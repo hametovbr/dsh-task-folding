@@ -79,7 +79,7 @@ the settings card, which is the only way to close F7 and to prove the client mod
 | **T2** | Property suite (P1 list) over generated event streams (append, replace, prune, compaction, task tool calls) — **done 2026-11-21** | `test/invariants.test.js` (9 tests, 8 properties × 200 + a non-vacuity guard, 1740 generated streams, seed 20261121, ~4 s) | 8 properties × ≥ 200 cases each, deterministic with a fixed seed, one failing seed reproducible from the report | 2 d |
 | **T3** | Fault injection in the runner and adapter (P4 list) — **done 2026-11-21**; the suite found two real hot-path defects, both fixed: a throwing logger replaced the original error and rejected the hook, and an aborted generation counted toward the durable cap | `test/faults.test.js` (12 tests, 0 skipped) | every seam has a throw/abort/lock case; no unhandled rejection; durable records counted | 1.5 d |
 | **T4** | Coverage gate extended to `host/**/*.js` + mutation run on the three pure modules — **done 2026-11-21** (gate is now `host/**/*.js` at ≥ 90 % lines / ≥ 85 % branches / ≥ 80 % functions: the suite reaches 99.85 / 94.86 / 98.32; `scripts/mutate.js` + `npm run mutation`, no dependency) | CI change, `scripts/mutate.js` | gate green; mutation score ≥ 85 %; report committed under `docs/` | 1.5 d |
-| **T5** | Headless E2E: `npm run e2e` runs a scripted session (task → fold → recall) against a scratch profile and asserts the journal with the existing scripts — **done 2026-11-26**: two scenarios (`self`, `delegate`), one process per turn, 22 and 23 named checks over the turn stream and the journal, the cache-hit gate among them; `--plugin dsh-task-folding@<version>` checks a published release | `scripts/e2e-headless.js`, `.github/workflows/e2e.yml` (nightly), `test/e2e-headless.test.js` (16 tests), two golden journals | green on the published release; a broken fold fails it — every check is proven to fail by a mutation in the test | 1.5 d |
+| **T5** | Headless E2E: `npm run e2e` runs a scripted session (task → fold → recall) against a scratch profile and asserts the journal with the existing scripts — **done 2026-11-26**: two scenarios (`self`, `delegate`), one process per turn, 22 and 23 named checks over the turn stream and the journal, the cache-hit gate among them; `--plugin <release asset URL>` checks a published release | `scripts/e2e-headless.js`, `.github/workflows/e2e.yml` (nightly), `test/e2e-headless.test.js` (16 tests), two golden journals | green on the published release; a broken fold fails it — every check is proven to fail by a mutation in the test | 1.5 d |
 | **T6** | Browser E2E: the dock renders, `showTaskBar` hides it, the settings card writes and the value survives a restart (F7) — **done 2026-11-22**: `scripts/e2e-browser.js` drives the running web app through the ego runtime and asserts the client boot graph, the card, the on/off writes against the profile patch on disk, the live dock and a reload; restart persistence was checked by hand against the same patch | `scripts/e2e-browser.js` (ego), nightly | ten assertions pass; F7 closed as environment | 1.5 d |
 | **T7** | Load and longevity: 200 folds in one session, 5 000 tasks, pass latency p95, prompt budget under every settings combination | `test/load.manual.js` (like `perf.manual.js`) | p95 pass < 10 ms, memory growth < 50 MB, budget ≤ 3 400 chars in all 32 combinations | 1.5 d |
 | **T8** | Host-version matrix: contract check against three releases (current, previous, latest) plus one golden journal per release | matrix in `.github/workflows/contract.yml` | the matrix passes, or the failure names the release and the field that moved | 1 d |
@@ -99,38 +99,33 @@ cached against 255 fresh input tokens — 98.7 % against a 98.6 % median main re
 is `sleep 12` in `bash`: a generated summary needs a turn long enough to finish inside, and a shorter
 turn kills the background generation when its process exits. Both sessions are committed as golden
 journals and replayed by `test/e2e-headless.test.js`. The release form of the exit criterion is
-`npm run e2e -- --plugin dsh-task-folding@<version>` against the published package; it cannot run before
-the first publish (M7 §5), so the nightly today checks the working tree. The workflow needs the repository
+`npm run e2e -- --plugin <release asset URL>` against the published artifact (§3 below); until a release
+carries that asset, the nightly checks the working tree. The workflow needs the repository
 secret `DEEPSEEK_API_KEY` (an owner action) and stops with a named error when it is absent; with the
 secret in place the nightly is green on GitHub Actions since 2026-11-26 (run 45863440288: 22/22 and
 23/23, 2 m 21 s end to end, the delegate fold replaying 16 000 cached against 241 fresh tokens). The
 first dispatch with a secret did fail — the value was a different key and DeepSeek answered 401 — and the
 run now prints the host's own message instead of retrying a turn that died on it.
 
-**Release publishing (2026-11-30).** The only upload path outside the owner's shell is a published GitHub
-Release whose tag names the `package.json` version: `.github/workflows/release.yml` runs three jobs on
-that tag. `verify` checks the tag, the version and the registry — a version that already exists fails
-before any model call, because npm versions are immutable — and then runs `npm run release:check`, the
-same nine gate slots `prepublishOnly` runs. `publish` uploads the same commit with
-`npm publish --access public --provenance --ignore-scripts --tag <latest|next>`; `--ignore-scripts` is
-scoped by `needs: verify` (the hook would bill the live E2E a second time), and a pre-release version
-goes to `next` rather than `latest`. `accept` then installs the package **from the registry** into a
-scratch profile and runs the scripted session — the release form of T5 above — so the uploaded artifact
-is what gets proven; it runs after the upload because the version does not exist earlier, and a failure
-there is fixed by the next release, not by a re-run. The upload authenticates by **trusted publishing**
-(OIDC), not by a repository token: the `publish` job holds `id-token: write`, writes no auth token to
-`.npmrc`, and upgrades npm itself (`npm@^11.5.1` — setup-node's Node 22 ships npm 10, below the CLI floor
-for OIDC), so there is no long-lived credential to rotate and provenance is attested automatically (public
-repository, public package, GitHub-hosted runner). The npmjs.com side is one setting on the package page —
-Settings → Trusted publishing → GitHub Actions with `hametovbr` / `dsh-task-folding` / workflow filename
-`release.yml` / empty environment / "Allow npm publish" ticked (a configuration created after 2026-09-03
-permits only `npm stage publish` until that box is), and it must complete its first successful publish
-within two days or it expires. Two ordering facts follow: the first publish cannot use trusted publishing,
-because the setting only exists on an already-published package, so `0.3.1` went out from the owner's shell
-with `npm publish --access public` (the `prepublishOnly` hook runs the same nine gates); and every later
-version comes from the workflow. The only repository secret the workflow needs is `DEEPSEEK_API_KEY`
-(already required by the nightly E2E). Both live jobs spend model tokens, so a release is not free: the gate
-runs one scripted session and the acceptance job runs another.
+**Release publishing (2026-11-30).** Distribution is a GitHub Release, not a registry
+([ADR 0011](adr/0011-github-release-distribution.md)). The release tag names the `package.json` version, and
+`.github/workflows/release.yml` runs three jobs on it. `verify` refuses a tag that disagrees with the
+version and then runs `npm run release:check` — the same nine gate slots `prepublishOnly` runs — before any
+artifact exists. `package` runs `npm pack` on that tag, writes `dsh-task-folding-<version>.tgz` and its
+`.sha256` beside it, re-checks the manifest with `pack:check`, attests the tarball with
+`actions/attest-build-provenance` (the GitHub-native counterpart of registry provenance: the job holds
+`id-token: write` and `attestations: write` instead of a registry token) and attaches both files with
+`gh release upload --clobber`, so a re-run of the same commit replaces the asset with the same bytes. `accept`
+downloads the **attached** file, verifies it with the exact `sha256sum -c` line the install docs give, and
+runs `npm run e2e -- --plugin <asset URL>` — the release form of T5 — so what a consumer installs is what was
+proven; a failure there is fixed by the next release, because the tag is already public. The only repository
+secret is `DEEPSEEK_API_KEY`, which both live jobs spend; uploads use the workflow's own `GITHUB_TOKEN`, and
+no publishing credential exists anywhere. Three consequences are deliberate: `dsh plugin add` takes a URL or a
+`github:` spec rather than a name, so an update names its version explicitly and nothing resolves `latest`;
+the install is reproducible by checksum and attestation (the tarball packs identically on the same commit,
+checked locally: two packs of this tree share one sha256); and `prepublishOnly` stays only as a guard against
+an accidental `npm publish`, because the registry is not a distribution route. npm still appears in CI as the
+source of the host packages `contract` and the E2E install — that is a dependency, not a publication.
 
 ## 4. Order and dependencies
 

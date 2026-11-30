@@ -12,5 +12,6 @@
 | [0008](0008-host-ports.md) | The host is reached through ports, and the compaction shim is one of them | Accepted |
 | [0009](0009-fold-keeps-user-text.md) | A fold node keeps the inbound user text of its region | Accepted |
 | [0010](0010-task-panel-detail-channel.md) | The task panel reads task details from the session event window, not from the state | Accepted |
+| [0011](0011-github-release-distribution.md) | Distribute as a GitHub Release asset, not through the npm registry | Accepted |
 
 Template for new records: Context → Options → Decision → Consequences. Never edit an accepted record's decision; supersede it with a new record.

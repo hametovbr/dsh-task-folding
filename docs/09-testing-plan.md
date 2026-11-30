@@ -118,7 +118,13 @@ artifact exists. `package` runs `npm pack` on that tag, writes `dsh-task-folding
 `gh release upload --clobber`, so a re-run of the same commit replaces the asset with the same bytes. `accept`
 downloads the **attached** file, verifies it with the exact `sha256sum -c` line the install docs give, and
 runs `npm run e2e -- --plugin <asset URL>` — the release form of T5 — so what a consumer installs is what was
-proven; a failure there is fixed by the next release, because the tag is already public. The only repository
+proven; a failure there is fixed by the next release, because the tag is already public. A failure in
+`package` is the one case a tag cannot repair, because `release: published` runs the workflow file that
+sits *on that tag*: the asset is re-produced by dispatching the workflow from `main` with
+`-f tag=v<version>`, which checks out that tag for every step while the run and its attestation belong
+to `main`'s commit. The packed bytes are the tag's tree either way; the first such recovery was v0.3.1
+on 2026-11-30, whose `npm pack --pack-destination dist` had died on a `dist` directory nobody created.
+The only repository
 secret is `DEEPSEEK_API_KEY`, which both live jobs spend; uploads use the workflow's own `GITHUB_TOKEN`, and
 no publishing credential exists anywhere. Three consequences are deliberate: `dsh plugin add` takes a URL or a
 `github:` spec rather than a name, so an update names its version explicitly and nothing resolves `latest`;
